@@ -2,6 +2,7 @@ name: Compilar mi extension
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     branches:
       - main
   workflow_dispatch:
@@ -112,3 +113,37 @@ jobs:
           path: src/*/*/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+
+  # Deja el APK en un enlace fijo, para descargarlo directo desde el celular:
+  # https://github.com/<fork>/releases/download/prueba/extension.apk
+  publicar:
+    name: Publicar APK de prueba
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Descargar APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk
+          path: apk
+
+      - name: Publicar en la release "prueba"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mapfile -t apks < <(find apk -name '*.apk')
+          if [ "${#apks[@]}" -eq 1 ]; then
+            cp "${apks[0]}" extension.apk
+            files=(extension.apk "${apks[0]}")
+          else
+            files=("${apks[@]}")
+          fi
+          gh release delete prueba --yes --cleanup-tag || true
+          gh release create prueba "${files[@]}" --target "$SHA" --title "APK de prueba" \
+            --notes "Compilado automaticamente. No es una version oficial."
