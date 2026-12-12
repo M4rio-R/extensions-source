@@ -10,15 +10,16 @@ import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.graphQLBody
@@ -43,13 +44,12 @@ import org.jsoup.parser.Parser
 abstract class XCOMIC :
     KeiSource(),
     ConfigurableSource {
-
     private val preferences by getPreferencesLazy()
 
     // ========================= Popular & Latest ==========================
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(DefaultSortFilter("field_score")))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(DefaultSortFilter("field_score")))
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(DefaultSortFilter("field_update")))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(DefaultSortFilter("field_update")))
 
     // ============================== Search ===============================
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -156,11 +156,11 @@ abstract class XCOMIC :
         return coroutineScope {
             val itemsDeferred = async {
                 val payload = graphQLBody(query = TITLE_BROWSE_QUERY, variables = wrapper)
-                client.post("$baseUrl/query/", payload).parseGraphQLAs<TitleBrowseData>()
+                client.post("$baseUrl/query/", Fetch.XHR, payload).parseGraphQLAs<TitleBrowseData>()
             }
             val pagerDeferred = async {
                 val payload = graphQLBody(query = TITLE_BROWSE_PAGER_QUERY, variables = wrapper)
-                client.post("$baseUrl/query/", payload).parseGraphQLAs<TitleBrowsePagerData>().pager
+                client.post("$baseUrl/query/", Fetch.XHR, payload).parseGraphQLAs<TitleBrowsePagerData>().pager
             }
 
             MangasPage(parseSearchManga(itemsDeferred.await()), pagerDeferred.await().hasNextPage())
@@ -177,7 +177,7 @@ abstract class XCOMIC :
         return SManga.create().apply {
             url = titleId
             title = cleanTitle(item?.title.orEmpty()).unescapeHtml().ifBlank { titleId }
-            thumbnail_url = (item?.coverLocalUrl ?: item?.coverUrl)?.let {
+            thumbnailUrl = (item?.coverLocalUrl ?: item?.coverUrl)?.let {
                 if (it.startsWith("http")) it else "$baseUrl$it"
             }
             memo = buildJsonObject { put(MEMO_TITLE_ID, titleId) }
@@ -188,7 +188,7 @@ abstract class XCOMIC :
     override val supportsFilterFetching: Boolean get() = true
 
     override suspend fun fetchFilterData(): JsonElement {
-        val response = client.get("$baseUrl/search")
+        val response = client.get("$baseUrl/search", Fetch.DOCUMENT)
         val document = response.asJsoup()
 
         val filterMap = mutableMapOf<String, MutableList<Map<String, String>>>()
@@ -302,7 +302,7 @@ abstract class XCOMIC :
     }
 
     // ============================== Details ==============================
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -342,17 +342,17 @@ abstract class XCOMIC :
 
     private suspend fun fetchTitleNode(id: String): TitleNodeData? {
         val payload = graphQLBody(query = TITLE_NODE_QUERY, variables = ApiTitleNodeVariables(id))
-        return client.post("$baseUrl/query/", payload).parseGraphQLAs<TitleNodeEnvelope>().response?.data
+        return client.post("$baseUrl/query/", Fetch.XHR, payload).parseGraphQLAs<TitleNodeEnvelope>().response?.data
     }
 
     private suspend fun fetchComicNode(id: String): ComicNode? {
         val payload = graphQLBody(query = COMIC_NODE_QUERY, variables = ApiComicNodeVariables(id))
-        return client.post("$baseUrl/query/", payload).parseGraphQLAs<ComicNodeData>().response.data
+        return client.post("$baseUrl/query/", Fetch.XHR, payload).parseGraphQLAs<ComicNodeData>().response.data
     }
 
     private suspend fun fetchComicProbe(id: String): ComicProbeData? {
         val payload = graphQLBody(query = COMIC_PROBE_QUERY, variables = ApiComicNodeVariables(id))
-        return client.post("$baseUrl/query/", payload).parseGraphQLAs<ComicProbeEnvelope>().response?.data
+        return client.post("$baseUrl/query/", Fetch.XHR, payload).parseGraphQLAs<ComicProbeEnvelope>().response?.data
     }
 
     private suspend fun fetchResolvedTitleNode(id: String): TitleNodeData? {
@@ -602,9 +602,9 @@ abstract class XCOMIC :
         }
 
         return if (isGroupByEdition()) {
-            filtered.sortedWith(compareBy<SChapter> { it.scanlator?.lowercase().orEmpty() }.thenByDescending { it.chapter_number })
+            filtered.sortedWith(compareBy<SChapter> { it.scanlator?.lowercase().orEmpty() }.thenByDescending { it.chapterNumber })
         } else {
-            filtered.sortedByDescending { it.chapter_number }
+            filtered.sortedByDescending { it.chapterNumber }
         }
     }
 
@@ -623,7 +623,7 @@ abstract class XCOMIC :
 
         val query = if (deduplicate) CHAPTER_UNIQ_LIST_QUERY else CHAPTER_LIST_QUERY
         val payload = graphQLBody(query = query, variables = ApiChapterListWrapper(select))
-        val response = client.post("$baseUrl/query/", payload)
+        val response = client.post("$baseUrl/query/", Fetch.XHR, payload)
 
         val data = if (deduplicate) {
             response.parseGraphQLAs<ChapterListUniqData>().response
@@ -649,7 +649,7 @@ abstract class XCOMIC :
         val chapterId = getChapterId(chapter.url)
 
         val payload = graphQLBody(query = CHAPTER_PAGES_QUERY, variables = ApiChapterNodeVariables(chapterId))
-        val response = client.post("$baseUrl/query/", payload)
+        val response = client.post("$baseUrl/query/", Fetch.XHR, payload)
         val data = response.parseGraphQLAs<ChapterPagesData>().response.data
 
         return data.imageUrls.mapIndexed { index, url ->

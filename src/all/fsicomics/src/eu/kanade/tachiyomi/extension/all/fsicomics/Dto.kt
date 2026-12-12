@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.fsicomics
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -47,11 +47,16 @@ class WPTagDto(
     val slug: String = "",
 )
 
+@Serializable
+class FilterData(
+    val categories: List<WPCategoryDto> = emptyList(),
+)
+
 fun WPPostDto.toSManga(): SManga {
     val renderedTitle = Parser.unescapeEntities(title.rendered, false)
     return SManga.create().apply {
         title = renderedTitle
         url = link.toHttpUrl().encodedPath
-        thumbnail_url = thumbnail
+        thumbnailUrl = thumbnail
     }
 }

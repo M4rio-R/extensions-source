@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Toonkotsu"
-    versionCode = 1
+    versionCode = 8
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "en"
@@ -16,6 +15,16 @@ keiyoushi {
     }
 
     deeplink {
+        path("/manga/..*")
+        path("/read/..*")
         path("/title/..*")
+        path("/tag/..*")
+        path("/tags/..*")
+        path("/author/..*")
+        path("/group/..*")
     }
+}
+
+dependencies {
+    implementation(project(":lib:imagedecoder"))
 }

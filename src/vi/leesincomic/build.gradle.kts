@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "LeesinComic"
-    versionCode = 1
+    versionCode = 3
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "vi"
@@ -18,6 +17,6 @@ keiyoushi {
     }
 
     deeplink {
-        path("/truyen-tranh/..*")
+        path("/truyen/..*")
     }
 }

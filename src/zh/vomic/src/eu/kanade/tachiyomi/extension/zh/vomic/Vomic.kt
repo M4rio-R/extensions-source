@@ -4,15 +4,16 @@ import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonElement
@@ -29,7 +30,6 @@ import java.io.IOException
 abstract class Vomic :
     KeiSource(),
     ConfigurableSource {
-
     private val baseHost get() = baseUrl.toHttpUrl().host
 
     private val apiUrl get() = "https://api.$baseHost/pics_new/pics"
@@ -47,14 +47,15 @@ abstract class Vomic :
     }
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortFilter(1)))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortFilter(1)))
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int) = client.get(
+    override suspend fun getLatestMangaList(page: Int) = client.get(
         "$apiUrl/c/getUpdateBook".toHttpUrl().newBuilder().apply {
             addQueryParameter("page", "$page")
             addQueryParameter("limit", "$UPDATE_LIMIT")
         }.build(),
+        Fetch.XHR,
     ).parse<List<Manga>>().let {
         MangasPage(it.map { it.toSManga() }, it.size >= UPDATE_LIMIT)
     }
@@ -84,7 +85,7 @@ abstract class Vomic :
             }
         }.build()
 
-        val mangas = client.get(url).parse<List<Manga>>().map { it.toSManga() }
+        val mangas = client.get(url, Fetch.DOCUMENT).parse<List<Manga>>().map { it.toSManga() }
         return MangasPage(mangas, mangas.size >= limit)
     }
 
@@ -92,18 +93,18 @@ abstract class Vomic :
         val mangaId = url.pathSegments.getOrNull(1) ?: return null
         mangaId.toIntOrNull() ?: return null
 
-        return fetchMangaUpdate(
+        return getMangaUpdate(
             SManga.create().apply { this.url = mangaId },
             emptyList(),
             true,
             false,
-        ).manga
+        ).manga()
     }
 
     // MangaUpdate
     override fun getMangaUrl(manga: SManga) = "$baseUrl/detail/${manga.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -111,6 +112,7 @@ abstract class Vomic :
     ): SMangaUpdate {
         val details = client.get(
             "$apiUrl/c/getCartoonInfoV1?car_id=${manga.url}",
+            Fetch.XHR,
         ).parse<Manga>()
 
         return SMangaUpdate(
@@ -130,6 +132,7 @@ abstract class Vomic :
         var response = client.get(
             "$apiUrl/c/getChapterInfo?c_id=$chapterId",
             authHeaders,
+            Fetch.XHR,
             ensureSuccess = false,
         )
 
@@ -139,6 +142,7 @@ abstract class Vomic :
             response = client.get(
                 "$apiUrl/c/getChapterInfo?c_id=$chapterId",
                 authHeaders,
+                Fetch.XHR,
             )
         }
 
@@ -150,7 +154,7 @@ abstract class Vomic :
     // Related mangas
     override val supportsRelatedMangas = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga) = client.get("$apiUrl/c/getDetailRecommendList")
+    override suspend fun getRelatedMangaList(manga: SManga) = client.get("$apiUrl/c/getDetailRecommendList", Fetch.XHR)
         .parse<List<Manga>>().map { it.toSManga() }
 
     // Filters
@@ -158,6 +162,7 @@ abstract class Vomic :
 
     override suspend fun fetchFilterData() = client.get(
         "$apiUrl/c/getCatList",
+        Fetch.XHR,
     ).parse<List<Category>>().associate { it.name to it.id }.toJsonElement()
 
     override fun getFilterList(data: JsonElement?) = FilterList(
@@ -210,6 +215,7 @@ abstract class Vomic :
 
         val response = client.post(
             "$apiUrl/login",
+            Fetch.XHR,
             LoginPayload(email, password).toJsonRequestBody(),
         )
 

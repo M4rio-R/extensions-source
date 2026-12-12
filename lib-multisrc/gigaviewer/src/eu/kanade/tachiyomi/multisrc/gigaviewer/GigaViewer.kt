@@ -5,14 +5,15 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.GraphQLErrorInterceptor
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstance
@@ -35,6 +36,7 @@ import okhttp3.OkHttpClient
 abstract class GigaViewer :
     KeiSource(),
     ConfigurableSource {
+
     protected open val apiUrl get() = "$baseUrl/graphql"
     protected open val preferences by getPreferencesLazy()
 
@@ -61,14 +63,14 @@ abstract class GigaViewer :
     protected open val seriesListIds: List<String> = emptyList()
 
     // Sites without likes shows 0 for every series, so they keep the order of their lists
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val mangas = fetchSeriesList(seriesListIds)
             .sortedByDescending { it.likeCount }
             .mapNotNull { it.toSManga() }
         return MangasPage(mangas, false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val mangas = fetchSeriesList(seriesListIds)
             .sortedByDescending { it.latestPublishedAt }
             .mapNotNull { it.toSManga() }
@@ -77,7 +79,7 @@ abstract class GigaViewer :
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         if (query.isNotBlank()) {
-            val mangas = client.post(apiUrl, body = graphQLBody(SEARCH_QUERY, variables = SearchVariables(query)))
+            val mangas = client.post(apiUrl, Fetch.XHR, body = graphQLBody(SEARCH_QUERY, variables = SearchVariables(query)))
                 .parseGraphQLAs<SearchResponse>().searchSeries.edges
                 .map { it.node }
                 .sortedBy { it.isVolumeOnly }
@@ -97,7 +99,7 @@ abstract class GigaViewer :
             "id$i" to Base64.encodeToString(nodeId.toByteArray(), Base64.NO_WRAP)
         }
 
-        return client.post(apiUrl, body = graphQLBody(seriesListQuery(variables.keys), variables = variables))
+        return client.post(apiUrl, Fetch.XHR, body = graphQLBody(seriesListQuery(variables.keys), variables = variables))
             .parseGraphQLAs<Map<String, SeriesListNode>>()
             .values
             .flatMap { node -> node.series.edges.map { it.node } }
@@ -108,7 +110,7 @@ abstract class GigaViewer :
      * Sets the url of an entry from a website list. These lists only link to an episode,
      * but a series thumbnail has the series id at the start of its file name.
      * Thumbnails from `cdn-scissors.gigaviewer.com` contain that url as their last path segment.
-     * Without a series thumbnail, the episode path is used instead and [fetchMangaUpdate] looks up its series.
+     * Without a series thumbnail, the episode path is used instead and [getMangaUpdate] looks up its series.
      */
     protected fun SManga.setSeriesUrl(episodeUrl: String, thumbnailUrl: String?) {
         val path = episodeUrl.toHttpUrl().encodedPath
@@ -129,7 +131,7 @@ abstract class GigaViewer :
 
     override fun getMangaUrl(manga: SManga): String = baseUrl + manga.memo["path"]!!.string
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -155,9 +157,9 @@ abstract class GigaViewer :
         )
     }
 
-    private suspend fun fetchSeriesId(url: String): String = client.get(url).asJsoup().selectFirst("script.js-valve")!!.attr("data-giga_series")
+    private suspend fun fetchSeriesId(url: String): String = client.get(url, Fetch.DOCUMENT).asJsoup().selectFirst("script.js-valve")!!.attr("data-giga_series")
 
-    private suspend fun fetchSeries(id: String): SeriesDetails = client.post(apiUrl, body = graphQLBody(SERIES_QUERY, variables = SeriesVariables(id))).parseGraphQLAs<SeriesResponse>().series
+    private suspend fun fetchSeries(id: String): SeriesDetails = client.post(apiUrl, Fetch.XHR, body = graphQLBody(SERIES_QUERY, variables = SeriesVariables(id))).parseGraphQLAs<SeriesResponse>().series
 
     private suspend fun fetchReadableProducts(seriesId: String, type: String, count: Int): List<ReadableProduct> {
         val products = mutableListOf<ReadableProduct>()
@@ -168,7 +170,7 @@ abstract class GigaViewer :
                 .addQueryParameter("sort_order", "desc")
                 .addQueryParameter("offset", products.size.toString())
                 .build()
-            val result = client.get(url).parseAs<List<ReadableProduct>>()
+            val result = client.get(url, Fetch.XHR).parseAs<List<ReadableProduct>>()
             if (result.isEmpty()) break
             products += result
         }
@@ -181,7 +183,7 @@ abstract class GigaViewer :
     override fun getChapterUrl(chapter: SChapter): String = "$baseUrl/${chapter.memo["type"]!!.string}/${chapter.url}"
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val pageStructure = client.get(getChapterUrl(chapter)).asJsoup()
+        val pageStructure = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
             .selectFirst("script#episode-json")!!.attr("data-value")
             .parseAs<ViewerDto>().readableProduct.pageStructure
 

@@ -6,14 +6,13 @@ plugins {
 
 keiyoushi {
     name = "VinaHentai"
-    versionCode = 18
+    versionCode = 25
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "vi"
         baseUrl {
-            custom("https://vinahentai.pics")
+            custom("https://vinahentai.love")
         }
     }
 

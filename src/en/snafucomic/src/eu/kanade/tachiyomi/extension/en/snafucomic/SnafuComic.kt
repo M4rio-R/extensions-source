@@ -1,15 +1,16 @@
-package eu.kanade.tachiyomi.extension.en.snafucomics
+package eu.kanade.tachiyomi.extension.en.snafucomic
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -26,12 +27,12 @@ abstract class SnafuComic : KeiSource() {
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/${manga.url}"
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         if (page > 1) return MangasPage(emptyList(), false)
         return MangasPage(catalogEntries().values.toList(), false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = throw UnsupportedOperationException()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val entries = catalogEntries().values.toList()
@@ -46,7 +47,7 @@ abstract class SnafuComic : KeiSource() {
         )
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -59,7 +60,7 @@ abstract class SnafuComic : KeiSource() {
             manga.apply {
                 title = entry.title
                 author = entry.author
-                thumbnail_url = entry.thumbnail_url
+                thumbnailUrl = entry.thumbnailUrl
             }
         }
         val updatedChapters = async {
@@ -70,14 +71,14 @@ abstract class SnafuComic : KeiSource() {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> = try {
-        client.get("$baseUrl${chapter.url}").asJsoup()
+        client.get("$baseUrl${chapter.url}", Fetch.DOCUMENT).asJsoup()
             .select("img[src*=\"/comics/\"]")
             .mapIndexed { index, img -> Page(index, imageUrl = img.attr("abs:src")) }
     } catch (_: Exception) {
         emptyList()
     }
 
-    private suspend fun catalogEntries(): Map<String, SManga> = parseCatalog(client.get("$baseUrl/all-comics").asJsoup()).associateBy { it.url }
+    private suspend fun catalogEntries(): Map<String, SManga> = parseCatalog(client.get("$baseUrl/all-comics", Fetch.DOCUMENT).asJsoup()).associateBy { it.url }
 
     private fun parseCatalog(document: Document): List<SManga> = document.select("a[href]").mapNotNull { link ->
         val path = toPath(link.attr("href")) ?: return@mapNotNull null
@@ -92,12 +93,12 @@ abstract class SnafuComic : KeiSource() {
             url = slug
             this.title = title
             author = text.substringAfter(" by ").trim().ifEmpty { null }
-            thumbnail_url = img.attr("abs:src").ifEmpty { null }
+            thumbnailUrl = img.attr("abs:src").ifEmpty { null }
         }
     }.distinctBy { it.url }
 
     private suspend fun parseChapters(slug: String): List<SChapter> {
-        val document = client.get("$baseUrl/$slug/archive").asJsoup()
+        val document = client.get("$baseUrl/$slug/archive", Fetch.DOCUMENT).asJsoup()
         val heading = document.select("h1, h2, h3, h4")
             .firstOrNull { it.text().equals("Archive", ignoreCase = true) }
         val links = if (heading != null) {
@@ -123,7 +124,7 @@ abstract class SnafuComic : KeiSource() {
                     url = path
                     this.name = name
                     chapterNumberRegex.find(name)?.value?.toFloatOrNull()?.let {
-                        chapter_number = it
+                        chapterNumber = it
                     }
                 }
             }.distinctBy { it.url }

@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Webnex"
-    versionCode = 2
+    versionCode = 13
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "en"
@@ -17,5 +16,8 @@ keiyoushi {
 
     deeplink {
         path("/manga/..*")
+        path("/read/..*")
+        path("/browse")
+        path("/groups/..*")
     }
 }
