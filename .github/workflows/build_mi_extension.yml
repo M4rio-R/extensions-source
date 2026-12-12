@@ -1,6 +1,9 @@
 name: Compilar mi extension
 
 on:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       rama:
@@ -24,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.rama }}
+  group: ${{ github.workflow }}-${{ inputs.rama || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,7 +39,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.rama }}
+          ref: ${{ inputs.rama || github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -91,7 +94,7 @@ jobs:
       - name: Compilar
         env:
           MODULES: ${{ steps.modules.outputs.list }}
-          REVISAR: ${{ inputs.revisar }}
+          REVISAR: ${{ inputs.revisar || github.event_name == 'pull_request' }}
         run: |
           TASKS=()
           for module in $MODULES; do
