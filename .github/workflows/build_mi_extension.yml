@@ -1,0 +1,111 @@
+name: Compilar mi extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      rama:
+        description: Rama a compilar (por ejemplo fix-olympus)
+        required: true
+        type: string
+      idioma:
+        description: Idioma (opcional; vacio = detectar lo que cambio respecto a keiyoushi)
+        required: false
+        type: string
+      fuente:
+        description: Fuente (opcional; por ejemplo olympusscanlation)
+        required: false
+        type: string
+      revisar:
+        description: Correr tambien lintRelease y spotlessCheck
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.rama }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar APK de debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.rama }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: modules
+        name: Detectar extensiones
+        env:
+          IDIOMA: ${{ inputs.idioma }}
+          FUENTE: ${{ inputs.fuente }}
+        run: |
+          if [ -n "$IDIOMA" ] || [ -n "$FUENTE" ]; then
+            if ! [[ "$IDIOMA" =~ ^[a-z0-9]+$ && "$FUENTE" =~ ^[a-z0-9]+$ ]] || [ ! -d "src/$IDIOMA/$FUENTE" ]; then
+              echo "::error::No existe src/$IDIOMA/$FUENTE"
+              exit 1
+            fi
+            modules=":src:$IDIOMA:$FUENTE"
+          else
+            git fetch --no-tags --quiet https://github.com/keiyoushi/extensions-source.git main
+            base=$(git merge-base HEAD FETCH_HEAD)
+            modules=$(git diff --name-only "$base" HEAD \
+              | grep -oE '^src/[a-z0-9]+/[a-z0-9]+' | sort -u \
+              | while read -r d; do [ -d "$d" ] && echo ":${d//\//:}"; done | xargs)
+          fi
+          if [ -z "$modules" ]; then
+            echo "::error::La rama no cambia ninguna carpeta src/<idioma>/<fuente>. Indica idioma y fuente."
+            exit 1
+          fi
+          echo "Modulos: $modules"
+          echo "list=$modules" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 25
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # Misma keystore de debug en cada ejecucion, para que el APK se pueda
+      # instalar encima del anterior sin desinstalar.
+      - name: Restaurar keystore de debug
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_B64" ]; then
+            echo "::warning::Sin secret DEBUG_KEYSTORE_B64: la firma cambiara en cada ejecucion."
+            exit 0
+          fi
+          mkdir -p ~/.android
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+
+      - name: Compilar
+        env:
+          MODULES: ${{ steps.modules.outputs.list }}
+          REVISAR: ${{ inputs.revisar }}
+        run: |
+          TASKS=()
+          for module in $MODULES; do
+            TASKS+=("${module}:assembleDebug")
+            [ "$REVISAR" = "true" ] && TASKS+=("${module}:lintRelease")
+          done
+          [ "$REVISAR" = "true" ] && TASKS+=("spotlessCheck")
+          ./gradlew --continue "${TASKS[@]}"
+
+      - name: Subir APK
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk
+          path: src/*/*/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
